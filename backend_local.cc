@@ -5,6 +5,7 @@
 #include <mutex>
 #include <queue>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -19,6 +20,7 @@ struct inbox {
 
 std::array<inbox<int>, 2> addresses;
 std::array<inbox<word>, 2> words;
+std::array<inbox<std::vector<std::uint8_t>>, 2> byte_messages;
 
 template <typename T>
 void send(int dst_party, T value, std::array<inbox<T>, 2>& queues) {
@@ -28,7 +30,7 @@ void send(int dst_party, T value, std::array<inbox<T>, 2>& queues) {
   auto& queue = queues[dst_party];
   {
     std::lock_guard lock(queue.mutex);
-    queue.values.push(value);
+    queue.values.push(std::move(value));
   }
   queue.ready.notify_one();
 }
@@ -42,7 +44,7 @@ T receive(int src_party, std::array<inbox<T>, 2>& queues) {
   auto& queue = queues[own_party];
   std::unique_lock lock(queue.mutex);
   queue.ready.wait(lock, [&] { return !queue.values.empty(); });
-  const T value = queue.values.front();
+  T value = std::move(queue.values.front());
   queue.values.pop();
   return value;
 }
@@ -67,3 +69,15 @@ void send_addr(int x) { send(1 - party_id(), x, addresses); }
 int recv_addr() { return receive(1 - party_id(), addresses); }
 void send_word(int dst_party, word x) { send(dst_party, x, words); }
 word recv_word(int src_party) { return receive(src_party, words); }
+
+void send_bytes(int dst_party, const std::vector<std::uint8_t>& values) {
+  send(dst_party, values, byte_messages);
+}
+
+std::vector<std::uint8_t> recv_bytes(int src_party, std::size_t nbytes) {
+  auto bytes = receive(src_party, byte_messages);
+  if (bytes.size() != nbytes) {
+    throw std::runtime_error("Byte message length mismatch");
+  }
+  return bytes;
+}

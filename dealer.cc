@@ -119,14 +119,13 @@ std::array<resources, 2> preprocess_dealer(
 namespace dealer_shuffle {
 
 std::pair<p0_state, p1_state> preprocess_dealer(
-    std::size_t slot_count, std::size_t slot_bits) {
-  if (slot_bits == 0) {
-    throw std::invalid_argument("Shuffle slot width must be positive");
-  }
+    std::size_t slot_count, const std::vector<int>& slot_widths) {
+  const auto slot_bits = validate_slot_widths(slot_widths);
+  (void)packed_slot_bytes(slot_count, slot_bits);
   if (slot_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     throw std::invalid_argument("Shuffle slot count exceeds supported permutation range");
   }
-  const std::size_t words_per_slot = slot_bits / word_bits + (slot_bits % word_bits != 0);
+  const std::size_t words_per_slot = slot_widths.size();
   p0_state p0;
   p1_state p1;
   if (slot_count > p0.s.max_size() / words_per_slot) {
@@ -137,8 +136,8 @@ std::pair<p0_state, p1_state> preprocess_dealer(
     p0.seed = g();
     p1.seed = g();
   }
-  prepare_p0(p0, slot_count, slot_bits);
-  prepare_p1(p1, slot_count, slot_bits);
+  prepare_p0(p0, slot_count, slot_widths);
+  prepare_p1(p1, slot_count, slot_widths);
 
   auto r1 = permute(p0.pi0, p1.r, words_per_slot);
   for (std::size_t i = 0; i < r1.size(); ++i) {

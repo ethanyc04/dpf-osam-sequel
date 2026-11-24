@@ -3,7 +3,18 @@
 
 #include "types.h"
 
+#include <cstdint>
+#include <vector>
+
 namespace share {
+
+// Pack each value's low widths[i] bits, least-significant bit first, with no
+// padding between values. Widths are 0..128; unused final-byte bits are zero.
+std::vector<std::uint8_t> pack_words(
+    const std::vector<word>& values, const std::vector<int>& widths);
+// Requires the exact packed byte count; ignores unused final-byte padding bits.
+std::vector<word> unpack_words(
+    const std::vector<std::uint8_t>& bytes, const std::vector<int>& widths);
 
 // Open one XOR-shared value to both parties. Parties must call in matching order.
 int open(int, int nbits = u32_bits);
