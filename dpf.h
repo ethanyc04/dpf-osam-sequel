@@ -132,7 +132,7 @@ struct key {
   const word& operator[](std::size_t i) const { return words[i]; }
 };
 
-// Optional arithmetic prefix output: zero disables it; otherwise depth < lgn.
+// Optional arithmetic prefix output: zero disables it; otherwise depth <= lgn.
 std::array<key, 2> generate_dealer(
     std::size_t lgn, int addr, std::size_t prefix_depth = 0);
 
@@ -158,6 +158,13 @@ void full_shift_mask_into(
     word val_diff,
     std::span<word>);
 
+// XOR value-corrected outputs into buf after an ADDITIVE shift modulo 2^depth.
+// buf may contain only a prefix of the domain; all other positions are omitted.
+// For D padding slots, choose depth = bit_width(D), so position D is representable
+// but excluded from a D-element buffer. addr_diff = target - random_address.
+void full_add_shift_mask_into(
+    const key& k, int addr_diff, word val_diff, std::span<word> buf);
+
 using shift_mask_visitor = void (*)(std::size_t, word, void*);
 
 // Visits the shifted DPF output directly instead of materializing the whole
@@ -172,5 +179,31 @@ void full_shift_mask_visit(
     void*);
 
 } // namespace dpf
+
+namespace dpf_corr {
+
+// One party's preprocessing for a random-address, random-valued DPF.
+struct correlation {
+  int addr_share = 0; // The two shares XOR to the DPF's random address.
+  dpf::key key;
+};
+
+// Address shares add modulo 2^lgn; output mask shares still combine by XOR.
+struct additive_correlation {
+  std::uint32_t addr_share = 0;
+  dpf::key key;
+};
+
+// Offline dealer, with the same supported depth range as preprocess_dealer.
+// Use full_add_shift_mask_into with an offset opened by modular addition.
+std::array<additive_correlation, 2> preprocess_dealer_additive(std::size_t lgn);
+
+// Offline dealer: return P1's and P2's correlations for a domain of size 2^lgn.
+// Supports 0 <= lgn <= numeric_limits<int>::digits; otherwise throws invalid_argument.
+// Zero disables arithmetic prefix output; otherwise require prefix_depth <= lgn.
+std::array<correlation, 2> preprocess_dealer(
+    std::size_t lgn, std::size_t prefix_depth = 0);
+
+} // namespace dpf_corr
 
 #endif

@@ -13,7 +13,7 @@ state initialize_from_resources(resources r) {
   check_value_bits(r.value_bits);
   const auto capacity = static_cast<std::size_t>(r.storage_size);
   if (r.pi.size() != capacity) {
-    throw std::invalid_argument("SAM allocation share count must match capacity");
+    throw std::invalid_argument("SAM address space must match capacity");
   }
 
   return {
@@ -47,9 +47,6 @@ int alloc(state& s) {
 void write(state& s, int addr_share, word val_share) {
   if (s.t_write >= s.prep.write_corrs.size()) {
     throw std::runtime_error("SAM write correlation budget exhausted");
-  }
-  if (s.prep.planning) {
-    throw std::invalid_argument("SAM planning writes are not implemented");
   }
   if (!is_power_of_two(s.prep.storage_size)
       || s.storage.size() != static_cast<std::size_t>(s.prep.storage_size)) {

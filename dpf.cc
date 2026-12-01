@@ -452,8 +452,8 @@ void full_prefix_shift_into(
   }
   const auto depth = k.size() - 1;
   const auto full_domain = detail::domain_size(depth);
-  if (!k.has_prefix() || k.prefix_depth >= depth) {
-    throw std::invalid_argument("DPF prefix output requires a valid intermediate depth");
+  if (!k.has_prefix() || k.prefix_depth > depth) {
+    throw std::invalid_argument("DPF prefix output requires an enabled depth within the key");
   }
   if (k.prefix_depth >= std::numeric_limits<std::size_t>::digits) {
     throw std::invalid_argument("DPF prefix domain exceeds supported buffer size");
@@ -492,6 +492,35 @@ void full_shift_mask_visit(
   }
 
   run_full_shift_mask(k, addr_diff, val_diff, {}, visit, ctx);
+}
+
+void full_add_shift_mask_into(
+    const key& k, int addr_diff, word val_diff, std::span<word> buf) {
+  if (k.size() == 0) {
+    throw std::invalid_argument("Cannot evaluate an empty DPF key");
+  }
+  const auto domain = detail::domain_size(k.size() - 1);
+  detail::validate_address(addr_diff, domain);
+  if (buf.size() > domain) {
+    throw std::invalid_argument("DPF additive shift output exceeds domain");
+  }
+  if (buf.empty()) return;
+  struct additive_shift_output {
+    std::span<word> buffer;
+    std::uint64_t offset;
+    std::uint64_t domain_mask;
+
+    static void accumulate(std::size_t index, word value, void* context) {
+      auto& output = *static_cast<additive_shift_output*>(context);
+      // The domain is a power of two, so masking wraps the shifted index.
+      const auto destination = (index + output.offset) & output.domain_mask;
+      if (destination < output.buffer.size()) {
+        output.buffer[destination] ^= value;
+      }
+    }
+  };
+  additive_shift_output output {buf, static_cast<std::uint64_t>(addr_diff), domain - 1};
+  full_shift_mask_visit(k, 0, val_diff, additive_shift_output::accumulate, &output);
 }
 
 } // namespace dpf

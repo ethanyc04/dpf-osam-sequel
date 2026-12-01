@@ -2,7 +2,6 @@
 #define REACTIVE_SAM_H
 
 #include "dpf.h"
-#include "preprocessing.h"
 #include "util.h"
 
 #include <array>
@@ -57,8 +56,10 @@ inline int logical_addr_bits(const state& s) {
 }
 
 // Offline dealer: return P1's and P2's resources, indexed by party.
+// Optional arithmetic prefix output is attached to each write key; zero disables it.
 std::array<resources, 2> preprocess_dealer(
-    int capacity, int max_dpf_corrs, int value_bits = word_bits);
+    int capacity, int max_dpf_corrs, int value_bits = word_bits,
+    std::size_t prefix_depth = 0);
 
 state initialize_from_resources(resources r);
 

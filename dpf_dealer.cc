@@ -62,8 +62,8 @@ std::vector<block_range> make_blocks(std::size_t n) {
 std::array<std::vector<key>, 2> generate_dealer_batch(
     std::size_t lgn, const std::vector<int>& addresses, std::size_t prefix_depth) {
   const auto domain = detail::domain_size(lgn);
-  if (prefix_depth != 0 && prefix_depth >= lgn) {
-    throw std::invalid_argument("DPF prefix depth must be strictly below full depth");
+  if (prefix_depth > lgn) {
+    throw std::invalid_argument("DPF prefix depth exceeds full depth");
   }
   for (const int addr : addresses) {
     detail::validate_address(addr, domain);
@@ -144,8 +144,8 @@ std::array<std::vector<key>, 2> generate_dealer_batch(
 std::array<key, 2> generate_dealer(std::size_t lgn, int addr, std::size_t prefix_depth) {
   const auto domain = detail::domain_size(lgn);
   detail::validate_address(addr, domain);
-  if (prefix_depth != 0 && prefix_depth >= lgn) {
-    throw std::invalid_argument("DPF prefix depth must be strictly below full depth");
+  if (prefix_depth > lgn) {
+    throw std::invalid_argument("DPF prefix depth exceeds full depth");
   }
 
   std::array<key, 2> k { key(lgn + 1), key(lgn + 1) };
