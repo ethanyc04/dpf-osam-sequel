@@ -16,13 +16,14 @@ state initialize_from_resources(resources r) {
     throw std::invalid_argument("SAM address space must match capacity");
   }
 
+  std::vector<buffered_write> writes;
+  writes.reserve(r.dpf_corrs.size());
   return {
     .prep = std::move(r),
-    .writes = {},
+    .writes = std::move(writes),
     .t_alloc = 0,
     .t_write = 0,
     .t_read = 0,
-    .t_dpf_eval = 0,
   };
 }
 
@@ -46,8 +47,21 @@ int alloc(state& s) {
 }
 
 void write(state& s, int addr_share, word val_share) {
+  if (s.t_write >= s.prep.dpf_corrs.size()) {
+    throw std::runtime_error("SAM write correlation budget exhausted");
+  }
   dpf::detail::validate_address(addr_share, logical_capacity(s));
-  s.writes.push_back(std::make_tuple(addr_share, val_share));
+  check_value_bits(s.prep.value_bits);
+  const int addr_bits = logical_addr_bits(s);
+  auto& corr = s.prep.dpf_corrs[s.t_write];
+  if (corr.key.size() != static_cast<std::size_t>(addr_bits + 1)) {
+    throw std::invalid_argument("DPF correlation domain must match capacity");
+  }
+  dpf::detail::validate_address(corr.addr_share, logical_capacity(s));
+  val_share = val_share.masked(s.prep.value_bits);
+  const int offset = share::open(addr_share ^ corr.addr_share, addr_bits);
+  const word masked_value = share::open(corr.key.mask_share ^ val_share, s.prep.value_bits);
+  s.writes.push_back({addr_share, val_share, std::move(corr.key), offset, masked_value});
   ++s.t_write;
 }
 
@@ -65,23 +79,11 @@ word read_opened(state& s, int addr) {
   if (addr >= logical_capacity(s)) {
     throw std::runtime_error("SAM read past logical capacity");
   }
-  if (s.t_dpf_eval > s.prep.dpf_corrs.size() ||
-      s.writes.size() > s.prep.dpf_corrs.size() - s.t_dpf_eval) {
-    throw std::runtime_error("Insufficient DPF correlations");
-  }
   check_value_bits(s.prep.value_bits);
   word val_share;
-  for (std::size_t i = 0; i < s.writes.size(); ++i) {
-    const auto& [write_addr_share, write_val_share] = s.writes[i];
-    const int addr_bits = lg(s.prep.storage_size);
-    const auto& corr = s.prep.dpf_corrs[s.t_dpf_eval++];
-    if (corr.key.size() != static_cast<std::size_t>(addr_bits + 1)) {
-      throw std::invalid_argument("DPF correlation domain must match capacity");
-    }
-    const int offset = share::open(write_addr_share ^ corr.addr_share, addr_bits);
-    const word masked_value = share::open(corr.key.mask_share ^ write_val_share, s.prep.value_bits);
-    const word leaf = dpf::eval(corr.key, addr ^ offset);
-    val_share ^= leaf ^ (leaf[0] ? masked_value : word{});
+  for (const auto& write : s.writes) {
+    const word leaf = dpf::eval(write.key, addr ^ write.offset);
+    val_share ^= leaf ^ (leaf[0] ? write.masked_value : word{});
   }
   val_share = val_share.masked(s.prep.value_bits);
   ++s.t_read;

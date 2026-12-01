@@ -6,7 +6,6 @@
 #include "util.h"
 
 #include <array>
-#include <tuple>
 #include <vector>
 
 namespace sam::reactive {
@@ -18,18 +17,25 @@ struct resources {
   // memory semantics and grow on demand so a dry run can discover exact sizes.
   bool planning = false;
   std::vector<int> pi;
-  std::vector<dpf_corr::correlation> dpf_corrs;
+  std::vector<dpf_corr::correlation> dpf_corrs; // One fresh correlation per write.
   int storage_size = 0;
   int value_bits = word_bits;
 };
 
+struct buffered_write {
+  int addr_share;
+  word val_share;
+  dpf::key key;
+  int offset;
+  word masked_value;
+};
+
 struct state {
   resources prep;
-  std::vector<std::tuple<int, word>> writes;
+  std::vector<buffered_write> writes;
   std::size_t t_alloc;
   std::size_t t_write;
   std::size_t t_read;
-  std::size_t t_dpf_eval;
 };
 
 inline void check_value_bits(int value_bits) {
