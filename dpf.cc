@@ -71,6 +71,31 @@ std::size_t worker_threads() {
 
 namespace {
 
+void full_prefix_shift_rec(
+    word seed,
+    std::span<const word> corrections,
+    std::size_t prefix,
+    std::size_t leaves,
+    std::size_t prefix_shift,
+    histogram_word prefix_correction,
+    bool party,
+    std::span<histogram_word> histogram,
+    std::size_t& prf_calls) {
+  if (leaves == 1) {
+    histogram_word out = detail::prefix_value_uncounted(seed);
+    ++prf_calls;
+    if (seed[0]) out += prefix_correction;
+    if (party) out = histogram_word{0} - out;
+    histogram[prefix ^ prefix_shift] += out;
+    return;
+  }
+  const auto children = detail::expand_seed(seed, corrections[0], true, prf_calls);
+  full_prefix_shift_rec(children[0], corrections.subspan(1), prefix * 2, leaves / 2,
+                        prefix_shift, prefix_correction, party, histogram, prf_calls);
+  full_prefix_shift_rec(children[1], corrections.subspan(1), prefix * 2 + 1, leaves / 2,
+                        prefix_shift, prefix_correction, party, histogram, prf_calls);
+}
+
 struct shift_task {
   int lgn;
   word seed;
@@ -418,6 +443,34 @@ word eval(const key& k, int addr) {
   }
 
   return seed;
+}
+
+void full_prefix_shift_into(
+    const key& k, int addr_diff, std::span<histogram_word> histogram) {
+  if (k.size() == 0) {
+    throw std::invalid_argument("Cannot evaluate an empty DPF key");
+  }
+  const auto depth = k.size() - 1;
+  const auto full_domain = detail::domain_size(depth);
+  if (!k.has_prefix() || k.prefix_depth >= depth) {
+    throw std::invalid_argument("DPF prefix output requires a valid intermediate depth");
+  }
+  if (k.prefix_depth >= std::numeric_limits<std::size_t>::digits) {
+    throw std::invalid_argument("DPF prefix domain exceeds supported buffer size");
+  }
+  detail::validate_address(addr_diff, full_domain);
+  const int prefix_shift = addr_diff >> (depth - k.prefix_depth);
+  const auto domain = detail::domain_size(k.prefix_depth);
+  if (histogram.size() != static_cast<std::size_t>(domain)) {
+    throw std::invalid_argument("DPF prefix histogram size mismatch");
+  }
+  const std::span<const word> corrections(k.data() + 1, k.prefix_depth);
+  std::size_t prf_calls = 0;
+  const bool party = k[0][0];
+  full_prefix_shift_rec(k[0], corrections, 0, static_cast<std::size_t>(domain),
+                        static_cast<std::size_t>(prefix_shift), k.prefix_correction,
+                        party, histogram, prf_calls);
+  prf::add_calls(prf_calls);
 }
 
 void full_shift_mask_into(

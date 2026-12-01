@@ -8,12 +8,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <span>
 
 namespace dpf {
 
 using ::word;
+using histogram_word = std::uint32_t;
 
 namespace detail {
 
@@ -49,6 +51,17 @@ inline const word& dpf_domain_separator_cached(int domain) {
 inline const prf& fixed_dpf_prf() {
   static const prf f(dpf_domain_separator_cached(3));
   return f;
+}
+
+inline histogram_word prefix_value_uncounted(word seed) {
+  const word input = seed ^ dpf_domain_separator_cached(2);
+  const word output = fixed_dpf_prf().eval(input) ^ input;
+  return static_cast<histogram_word>(output.lo);
+}
+
+inline histogram_word prefix_value(word seed) {
+  prf::add_calls();
+  return prefix_value_uncounted(seed);
 }
 
 inline std::array<word, 2> expand_node_uncorrected_uncounted(word seed) {
@@ -104,10 +117,14 @@ std::array<word, 2> expand_seed(
 struct key {
   std::vector<word> words;
   word mask_share; // Share of the DPF's random output value, used for derandomization.
+  // Optional arithmetic prefix output for histogram generation; separate from the full-domain tree words.
+  std::size_t prefix_depth = 0; // Zero disables prefix output.
+  histogram_word prefix_correction = 0; // Common to both parties, modulo 2^32.
 
   key() = default;
   explicit key(std::size_t n) : words(n) { } // Size n yields DPF with domain size 2^(n-1)
 
+  bool has_prefix() const { return prefix_depth != 0; }
   std::size_t size() const { return words.size(); }
   word* data() { return words.data(); }
   const word* data() const { return words.data(); }
@@ -115,17 +132,28 @@ struct key {
   const word& operator[](std::size_t i) const { return words[i]; }
 };
 
-std::array<key, 2> generate_dealer(std::size_t lgn, int addr);
+// Optional arithmetic prefix output: zero disables it; otherwise depth < lgn.
+std::array<key, 2> generate_dealer(
+    std::size_t lgn, int addr, std::size_t prefix_depth = 0);
 
 // Uses up to SAM_THREADS workers; repeated addresses get fresh key pairs.
+// Optional prefix_depth has the same semantics as scalar generation.
 std::array<std::vector<key>, 2> generate_dealer_batch(
-    std::size_t lgn, const std::vector<int>& addresses);
+    std::size_t lgn, const std::vector<int>& addresses, std::size_t prefix_depth = 0);
 
 word eval(const key&, int addr);
 
+// Add arithmetic prefix shares modulo 2^32 into an existing buffer. addr_diff
+// is a public full-domain XOR address offset; its high prefix_depth bits select
+// the histogram shift, matching full_shift_mask_into's address-offset convention.
+// Requires enabled prefix metadata and exactly 2^prefix_depth buckets. No
+// communication or full-domain payload correction is performed.
+void full_prefix_shift_into(
+    const key& k, int addr_diff, std::span<histogram_word> histogram);
+
 // XOR the shifted, value-corrected output into an exactly domain-sized buffer.
 void full_shift_mask_into(
-    const key&,
+    const key& k,
     int pos_diff,
     word val_diff,
     std::span<word>);

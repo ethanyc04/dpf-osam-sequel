@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace dpf {
@@ -19,6 +21,17 @@ word advance_level(std::array<word, 2>& seeds, int direction, std::size_t& prf_c
   if (seeds[1][0]) children1[direction] ^= correction;
   seeds = { children0[direction], children1[direction] };
   return correction;
+}
+
+histogram_word make_prefix_correction(const std::array<word, 2>& seeds, std::size_t& prf_calls) {
+  const histogram_word w0 = detail::prefix_value_uncounted(seeds[0]);
+  const histogram_word w1 = detail::prefix_value_uncounted(seeds[1]);
+  prf_calls += 2;
+  const bool t1 = seeds[1][0];
+  assert(seeds[0][0] != t1);
+  histogram_word cw = histogram_word{1} - w0 + w1;
+  if (t1) cw = histogram_word{0} - cw;
+  return cw;
 }
 
 struct block_range {
@@ -47,8 +60,11 @@ std::vector<block_range> make_blocks(std::size_t n) {
 } // namespace
 
 std::array<std::vector<key>, 2> generate_dealer_batch(
-    std::size_t lgn, const std::vector<int>& addresses) {
+    std::size_t lgn, const std::vector<int>& addresses, std::size_t prefix_depth) {
   const auto domain = detail::domain_size(lgn);
+  if (prefix_depth != 0 && prefix_depth >= lgn) {
+    throw std::invalid_argument("DPF prefix depth must be strictly below full depth");
+  }
   for (const int addr : addresses) {
     detail::validate_address(addr, domain);
   }
@@ -67,6 +83,7 @@ std::array<std::vector<key>, 2> generate_dealer_batch(
   // Only the calling thread accesses the PRG. Workers receive fixed randomness.
   prg root_rng;
   for (std::size_t j = 0; j < batch; ++j) {
+    keys[0][j].prefix_depth = keys[1][j].prefix_depth = prefix_depth;
     keys[0][j][0] = detail::root_seed_share(root_rng, false);
     keys[1][j][0] = detail::root_seed_share(root_rng, true);
     seeds[j] = { keys[0][j][0], keys[1][j][0] };
@@ -90,6 +107,10 @@ std::array<std::vector<key>, 2> generate_dealer_batch(
         const word correction = advance_level(seeds[j], direction, local_prf_calls);
         keys[0][j][level + 1] = correction;
         keys[1][j][level + 1] = correction;
+        if (prefix_depth != 0 && level + 1 == prefix_depth) {
+          const auto cw = make_prefix_correction(seeds[j], local_prf_calls);
+          keys[0][j].prefix_correction = keys[1][j].prefix_correction = cw;
+        }
       }
     }
     for (std::size_t j = block.begin; j < block.end; ++j) {
@@ -120,11 +141,15 @@ std::array<std::vector<key>, 2> generate_dealer_batch(
   return keys;
 }
 
-std::array<key, 2> generate_dealer(std::size_t lgn, int addr) {
+std::array<key, 2> generate_dealer(std::size_t lgn, int addr, std::size_t prefix_depth) {
   const auto domain = detail::domain_size(lgn);
   detail::validate_address(addr, domain);
+  if (prefix_depth != 0 && prefix_depth >= lgn) {
+    throw std::invalid_argument("DPF prefix depth must be strictly below full depth");
+  }
 
   std::array<key, 2> k { key(lgn + 1), key(lgn + 1) };
+  k[0].prefix_depth = k[1].prefix_depth = prefix_depth;
   prg root_rng;
 
   k[0][0] = detail::root_seed_share(root_rng, false);
@@ -137,6 +162,10 @@ std::array<key, 2> generate_dealer(std::size_t lgn, int addr) {
     const word correction = advance_level(seeds, direction, aggregate_prf_calls);
     k[0][level + 1] = correction;
     k[1][level + 1] = correction;
+    if (prefix_depth != 0 && level + 1 == prefix_depth) {
+      const auto cw = make_prefix_correction(seeds, aggregate_prf_calls);
+      k[0].prefix_correction = k[1].prefix_correction = cw;
+    }
   }
   prf::add_calls(aggregate_prf_calls);
 
