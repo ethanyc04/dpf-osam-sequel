@@ -181,10 +181,15 @@ struct preprocessing_sizes {
   int branching;
   std::vector<std::size_t> node_counts;
   std::vector<std::size_t> shuffle_size;
+  std::vector<int> writes;
+  std::vector<std::size_t> evictions;
 };
 
 preprocessing_sizes validate_preprocessing(
-    const config& cfg, const preprocessing_budget& budget) {
+    const config& cfg, int max_writes) {
+  if (max_writes < 0) {
+    throw std::invalid_argument("SAM write budget must be non-negative");
+  }
   const int n = cfg.storage_size;
   if (n <= 0 || n >= std::numeric_limits<int>::digits) {
     throw std::invalid_argument("SAM address width exceeds supported int domain size");
@@ -196,24 +201,22 @@ preprocessing_sizes validate_preprocessing(
     throw std::invalid_argument("SAM value width out of range");
   }
   const auto levels = static_cast<std::size_t>(cfg.c - 1);
-  if (cfg.capacity.size() != levels || cfg.child_writes.size() != levels ||
-      budget.reactive_budget.size() != levels) {
-    throw std::invalid_argument("SAM parameters and budgets must match level count");
+  if (cfg.capacity.size() != levels || cfg.child_writes.size() != levels) {
+    throw std::invalid_argument("SAM parameters must match level count");
   }
   const auto max_int = static_cast<std::size_t>(std::numeric_limits<int>::max());
   const int branching = static_cast<int>(std::uint32_t{1} << (n / cfg.c)); // Branching factor: 2^(n/c)
   preprocessing_sizes prep_sizes {
     static_cast<int>(std::uint32_t{1} << n), branching,
     std::vector<std::size_t>(cfg.c, 1), std::vector<std::size_t>(levels),
+    std::vector<int>(cfg.c), std::vector<std::size_t>(levels),
   };
+  prep_sizes.writes[0] = max_writes;
   for (std::size_t level = 0; level < levels; ++level) {
     if (cfg.capacity[level] == 0 || cfg.child_writes[level] == 0) {
       throw std::invalid_argument("SAM eviction capacities and child write counts must be positive");
     }
     const auto count = prep_sizes.node_counts[level];
-    if (budget.reactive_budget[level].size() != count) {
-      throw std::invalid_argument("SAM reactive node budget count does not match tree shape");
-    }
     if (cfg.child_writes[level] > max_int / static_cast<std::size_t>(branching)) {
       throw std::invalid_argument("SAM shuffle slot count exceeds supported int range");
     }
@@ -221,20 +224,13 @@ preprocessing_sizes validate_preprocessing(
     if (cfg.capacity[level] > prep_sizes.shuffle_size[level]) {
       throw std::invalid_argument("SAM capacity exceeds padded write count");
     }
-    for (const auto& node : budget.reactive_budget[level]) {
-      if (node.dpf_corrs > max_int) {
-        throw std::invalid_argument("SAM DPF correlation budget exceeds supported int range");
-      }
+    const auto evictions = static_cast<std::size_t>(prep_sizes.writes[level]) / cfg.capacity[level];
+    if (evictions > max_int / cfg.child_writes[level]) {
+      throw std::invalid_argument("SAM derived write budget exceeds supported int range");
     }
+    prep_sizes.evictions[level] = evictions;
+    prep_sizes.writes[level + 1] = static_cast<int>(evictions * cfg.child_writes[level]);
     prep_sizes.node_counts[level + 1] = count * static_cast<std::size_t>(branching);
-  }
-  if (budget.leaf_writes.size() != prep_sizes.node_counts.back()) {
-    throw std::invalid_argument("SAM leaf budget count does not match tree shape");
-  }
-  for (auto writes : budget.leaf_writes) {
-    if (writes > max_int) {
-      throw std::invalid_argument("SAM leaf write budget exceeds supported int range");
-    }
   }
   return prep_sizes;
 }
@@ -242,13 +238,13 @@ preprocessing_sizes validate_preprocessing(
 } // namespace
 
 std::array<resources, 2> preprocess_dealer(
-    const config& cfg, const preprocessing_budget& budget) {
-  const auto prep_sizes = validate_preprocessing(cfg, budget);
+    const config& cfg, int max_writes) {
+  const auto prep_sizes = validate_preprocessing(cfg, max_writes);
   std::array<resources, 2> out;
   for (auto& party : out) {
     party.cfg = cfg;
-    party.reactive_resources.resize(budget.reactive_budget.size());
-    for (std::size_t level = 0; level < budget.reactive_budget.size(); ++level) {
+    party.reactive_resources.resize(cfg.capacity.size());
+    for (std::size_t level = 0; level < cfg.capacity.size(); ++level) {
       party.reactive_resources[level].resize(prep_sizes.node_counts[level]);
     }
     party.full_eval_resources.resize(prep_sizes.node_counts.back());
@@ -257,22 +253,21 @@ std::array<resources, 2> preprocess_dealer(
   out[0].pi = std::move(permutation[0]);
   out[1].pi = std::move(permutation[1]);
 
-  for (std::size_t level = 0; level < budget.reactive_budget.size(); ++level) {
+  for (std::size_t level = 0; level < cfg.capacity.size(); ++level) {
     const int address_bits = cfg.storage_size - static_cast<int>(level) * (cfg.storage_size / cfg.c);
     const int domain = static_cast<int>(std::uint32_t{1} << address_bits);
     const std::vector<int> layout {address_bits, cfg.value_bits};
     const auto prefix_depth = static_cast<std::size_t>(cfg.storage_size / cfg.c);
     for (std::size_t node = 0; node < prep_sizes.node_counts[level]; ++node) {
-      const auto& counts = budget.reactive_budget[level][node];
       auto memory = reactive::preprocess_dealer(
-          domain, static_cast<int>(counts.dpf_corrs), cfg.value_bits, prefix_depth);
+          domain, prep_sizes.writes[level], cfg.value_bits, prefix_depth);
       auto& p0 = out[0].reactive_resources[level][node];
       auto& p1 = out[1].reactive_resources[level][node];
       p0.rsrc = std::move(memory[0]);
       p1.rsrc = std::move(memory[1]);
-      p0.eviction_rsrc.reserve(counts.evictions);
-      p1.eviction_rsrc.reserve(counts.evictions);
-      for (std::size_t eviction = 0; eviction < counts.evictions; ++eviction) {
+      p0.eviction_rsrc.reserve(prep_sizes.evictions[level]);
+      p1.eviction_rsrc.reserve(prep_sizes.evictions[level]);
+      for (std::size_t eviction = 0; eviction < prep_sizes.evictions[level]; ++eviction) {
         std::array<eviction_resources, 2> bundles;
         for (auto& bundle : bundles) {
           bundle.padding_corrs.reserve(prep_sizes.branching - 1);
@@ -294,9 +289,9 @@ std::array<resources, 2> preprocess_dealer(
       }
     }
   }
-  for (std::size_t leaf = 0; leaf < budget.leaf_writes.size(); ++leaf) {
+  for (std::size_t leaf = 0; leaf < prep_sizes.node_counts.back(); ++leaf) {
     auto memory = full_eval::preprocess_dealer(
-        prep_sizes.branching, static_cast<int>(budget.leaf_writes[leaf]), cfg.value_bits);
+        prep_sizes.branching, prep_sizes.writes.back(), cfg.value_bits);
     out[0].full_eval_resources[leaf] = std::move(memory[0]);
     out[1].full_eval_resources[leaf] = std::move(memory[1]);
   }

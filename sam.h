@@ -28,16 +28,6 @@ struct config {
   std::vector<std::size_t> child_writes; // Padded writes per child (B_i) at each reactive level (c-1 entries).
 };
 
-struct reactive_node_budget {
-  std::size_t dpf_corrs = 0;
-  std::size_t evictions = 0;
-};
-
-struct preprocessing_budget {
-  std::vector<std::vector<reactive_node_budget>> reactive_budget; // [level][node]
-  std::vector<std::size_t> leaf_writes;
-};
-
 using shuffle_resource = std::variant<
     dealer_shuffle::p0_state,
     dealer_shuffle::p1_state>;
@@ -94,7 +84,7 @@ inline int logical_addr_bits(const state& s) {
 
 // Offline dealer: return P0/P1 resources. Supports c>=2 and c dividing n.
 std::array<resources, 2> preprocess_dealer(
-    const config& cfg, const preprocessing_budget& budget);
+    const config& cfg, int max_writes);
 
 state initialize_from_resources(resources r);
 
