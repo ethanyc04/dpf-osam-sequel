@@ -20,6 +20,10 @@ std::vector<word> unpack_words(
 int open(int, int nbits = u32_bits);
 word open(word, int nbits = word_bits);
 
+// Open arithmetic shares by addition modulo 2^nbits. Widths are 0..32;
+// width zero returns zero without communication. Parties call in matching order.
+std::uint32_t open_additive(std::uint32_t value, int nbits = u32_bits);
+
 } // namespace share
 
 #endif
