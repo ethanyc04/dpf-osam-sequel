@@ -25,7 +25,7 @@ struct config {
   int c; // number of levels in the SAM tree
   int lambda;
   std::vector<std::size_t> capacity;     // Writes before eviction at each reactive level (c-1 entries).
-  std::vector<std::size_t> child_writes; // Padded writes per child at each reactive level (c-1 entries).
+  std::vector<std::size_t> child_writes; // Padded writes per child (B_i) at each reactive level (c-1 entries).
 };
 
 struct reactive_node_budget {
@@ -70,7 +70,7 @@ struct resources {
 };
 
 struct state {
-  resources prep; 
+  resources prep;
   std::size_t t_alloc;
   std::vector<std::vector<reactive_node_state>> reactive_states;
   std::vector<full_eval::state> full_eval_states;
