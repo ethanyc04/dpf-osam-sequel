@@ -88,6 +88,10 @@ inline int logical_capacity(const state& s) {
   return logical_capacity(s.prep);
 }
 
+inline int logical_addr_bits(const state& s) {
+  return lg(logical_capacity(s));
+}
+
 // Offline dealer: return P0/P1 resources. Supports c>=2 and c dividing n.
 std::array<resources, 2> preprocess_dealer(
     const config& cfg, const preprocessing_budget& budget);
@@ -101,6 +105,8 @@ void write(state& s, int addr_share, word val_share);
 word read_opened(state& s, int addr);
 
 word read(state& s, int addr_share);
+
+void evict(state& s, std::size_t level, std::size_t node);
 
 } // namespace sam
 

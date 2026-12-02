@@ -1,6 +1,7 @@
 #include "sam.h"
 #include "full_eval_sam.h"
 #include "reactive_sam.h"
+#include "share.h"
 
 #include <utility>
 
@@ -59,6 +60,51 @@ state initialize_from_resources(resources r) {
     s.full_eval_states.push_back(full_eval::initialize_from_resources(std::move(leaf)));
   }
   return s;
+}
+
+int alloc(state& s) {
+  if (s.t_alloc >= s.prep.pi.size()) {
+    throw std::runtime_error("SAM allocation budget exhausted");
+  }
+  const int addr = s.prep.pi[s.t_alloc++];
+  if (addr < 0 || addr >= logical_capacity(s)) {
+    throw std::runtime_error("SAM allocation permutation produced invalid address");
+  }
+  return addr;
+}
+
+void write(state& s, int addr_share, word val_share) {
+  auto& root = s.reactive_states[0][0].state;
+  reactive::write(root, addr_share, val_share);
+  if (root.writes.size() == s.prep.cfg.capacity[0]) {
+    evict(s, 0, 0);
+  }
+}
+
+word read_opened(state& s, int addr) {
+  dpf::detail::validate_address(addr, logical_capacity(s));
+  const int n = s.prep.cfg.storage_size;
+  const int c = s.prep.cfg.c;
+  const int level_bits = n / c;
+  word value;
+  for (int level = 0; level < c; ++level) {
+    const int address_bits = n - level * level_bits;
+    // High bits select the node; low bits address memory within that node.
+    const int node_index = addr >> address_bits;
+    const int node_addr = addr & static_cast<int>((std::uint32_t{1} << address_bits) - 1);
+    if (level < c - 1) {
+      value ^= reactive::read_opened(s.reactive_states[level][node_index].state, node_addr);
+    } else {
+      value ^= full_eval::read_opened(s.full_eval_states[node_index], node_addr);
+    }
+  }
+  return value.masked(s.prep.cfg.value_bits);
+}
+
+word read(state& s, int addr_share) {
+  dpf::detail::validate_address(addr_share, logical_capacity(s));
+  const auto addr = share::open(addr_share, logical_addr_bits(s));
+  return read_opened(s, addr);
 }
 
 } // namespace sam
